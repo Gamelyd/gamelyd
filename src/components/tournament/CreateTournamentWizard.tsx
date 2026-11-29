@@ -59,6 +59,7 @@ import { PageTour } from "@/components/help/PageTour";
 import { CREATE_TOURS } from "@/components/help/tours";
 import { helpTarget } from "@/lib/help";
 import { LIMITS } from "@/lib/limits";
+import { previewGroupSizes } from "@/lib/groupSplit";
 
 type Step = "game" | "format" | "rules" | "brief";
 
@@ -70,30 +71,46 @@ const STEPS: { id: Step; label: string; code: string }[] = [
 ];
 
 const MODES: {
+  /** Distinct per tile: "League + knockout" shares GROUPS with groups. */
+  key: string;
   value: TournamentMode;
+  /** Champions League style: one table, then a knockout. */
+  leaguePhase?: boolean;
   label: string;
   blurb: string;
   glyph: "knockout" | "groups" | "league" | "br";
 }[] = [
   {
+    key: "knockout",
     value: "MULTIPLAYER",
     label: "Knockout",
     blurb: "Single elimination. Win or go home.",
     glyph: "knockout",
   },
   {
+    key: "groups",
     value: "GROUPS",
     label: "Groups",
     blurb: "Round-robin pools, then a knockout.",
     glyph: "groups",
   },
   {
+    key: "league-knockout",
+    value: "GROUPS",
+    leaguePhase: true,
+    label: "League + knockout",
+    blurb: "Champions League style. One table, then the top teams play off.",
+    glyph: "league",
+  },
+  {
+    key: "league",
     value: "LEAGUE",
     label: "League",
     blurb: "Everyone plays everyone. Table decides.",
     glyph: "league",
   },
   {
+    key: "br",
     value: "BATTLEROYALE",
     label: "Battle royale",
     blurb: "One lobby. Last squad standing.",
@@ -147,6 +164,12 @@ export function CreateTournamentWizard() {
   const [returnLeg, setReturnLeg] = useState(false);
   const [advancePerGroup, setAdvancePerGroup] = useState(2);
   const [groupCount, setGroupCount] = useState(0);
+  /** Teams per group; above 0 it replaces the group count. */
+  const [groupSize, setGroupSize] = useState(0);
+  const [splitBy, setSplitBy] = useState<"count" | "size">("count");
+  const [leaguePhase, setLeaguePhase] = useState(false);
+  /** League phase: matches each team plays. 0 is everyone v everyone. */
+  const [leagueMatches, setLeagueMatches] = useState(0);
   const [pickQualifiers, setPickQualifiers] = useState(false);
   const [fillBestLosers, setFillBestLosers] = useState(false);
   const [pointsWin, setPointsWin] = useState(3);
@@ -232,10 +255,13 @@ export function CreateTournamentWizard() {
 
   const applyTemplate = (template: TournamentTemplate) => {
     setMode(template.mode);
+    setLeaguePhase(false);
     setDetails((prev) => ({ ...prev, TournamentSize: template.size }));
     setRosterCount(template.rosterCount);
     setReturnLeg(template.returnLeg);
     setGroupCount(template.groupCount);
+    setGroupSize(0);
+    setSplitBy("count");
     setAdvancePerGroup(template.advancePerGroup);
     setKnockoutFormat(template.knockoutFormat);
     setThirdPlace(template.thirdPlace);
@@ -347,6 +373,13 @@ export function CreateTournamentWizard() {
     selectedGame?.formats?.[0];
   const kindFlags = kindUses(kinds, catalogKind);
   const allowDraw = selectedGame?.allowDraw !== false;
+  const isLeaguePhase = mode === "GROUPS" && leaguePhase;
+  const isPlainGroups = mode === "GROUPS" && !leaguePhase;
+  const plannedTeams = Number(details.TournamentSize) || 0;
+  const groupPreview = previewGroupSizes(plannedTeams, {
+    groupCount: splitBy === "count" ? groupCount : 0,
+    groupSize: splitBy === "size" ? groupSize : 0,
+  });
   const scoreLabel =
     selectedGame?.scoreLabel === "Points" ? "Points" : "Goals";
   const gamesForKind = gamesList.filter((game) => {
@@ -405,7 +438,26 @@ export function CreateTournamentWizard() {
       setStep("rules");
       return;
     }
-    if (step === "rules") setStep("brief");
+    if (step === "rules") {
+      // The lobby size is set on the next step, so only the minimum is
+      // checked here; the size check runs at launch.
+      const problem = leaguePhaseProblem(false);
+      if (problem) {
+        toast.error(problem);
+        return;
+      }
+      setStep("brief");
+    }
+  };
+
+  /** A league phase that would send the whole table through is no league. */
+  const leaguePhaseProblem = (checkSize = true): string => {
+    if (!isLeaguePhase) return "";
+    if (advancePerGroup < 2) return "At least 2 teams need to reach the knockout";
+    if (checkSize && plannedTeams > 0 && advancePerGroup >= plannedTeams) {
+      return `With ${plannedTeams} teams, fewer than ${plannedTeams} can go through to the knockout`;
+    }
+    return "";
   };
 
   const goBack = () => {
@@ -416,6 +468,11 @@ export function CreateTournamentWizard() {
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
+    const leagueProblem = leaguePhaseProblem();
+    if (leagueProblem) {
+      toast.error(leagueProblem);
+      return;
+    }
     if (!details.GameName) {
       toast.error("Select a game");
       setStep("game");
@@ -455,11 +512,18 @@ export function CreateTournamentWizard() {
       RefNumber: "",
       PaymentChannel: "",
       OrgId: orgId,
-      ReturnLeg: mode === "LEAGUE" || mode === "GROUPS" ? returnLeg : false,
+      ReturnLeg:
+        mode === "LEAGUE" ||
+        (mode === "GROUPS" && !(isLeaguePhase && leagueMatches > 0))
+          ? returnLeg
+          : false,
       AdvancePerGroup: mode === "GROUPS" ? advancePerGroup : 2,
-      GroupCount: mode === "GROUPS" ? groupCount : 0,
+      GroupCount: isPlainGroups && splitBy === "count" ? groupCount : 0,
+      GroupSize: isPlainGroups && splitBy === "size" ? groupSize : 0,
+      LeaguePhase: isLeaguePhase,
+      LeagueMatches: isLeaguePhase ? leagueMatches : 0,
       OwnerCanSelectQualifiers: mode === "GROUPS" ? pickQualifiers : false,
-      FillWithBestLosers: mode === "GROUPS" ? fillBestLosers : false,
+      FillWithBestLosers: isPlainGroups ? fillBestLosers : false,
       PointSystem:
         mode === "LEAGUE" || mode === "GROUPS"
           ? { Win: pointsWin, Draw: allowDraw ? pointsDraw : 0 }
@@ -529,7 +593,10 @@ export function CreateTournamentWizard() {
     }
   };
 
-  const modeLabel = MODES.find((m) => m.value === mode)?.label ?? mode;
+  const modeLabel =
+    MODES.find(
+      (m) => m.value === mode && Boolean(m.leaguePhase) === isLeaguePhase,
+    )?.label ?? mode;
   const teamLabel = selectedFormat
     ? `${selectedFormat.label} · ${rosterCount}`
     : `${rosterCount} per team`;
@@ -721,7 +788,7 @@ export function CreateTournamentWizard() {
                     kindFlags.usesBattleRoyale,
                 ).map((item, i) => (
                   <ChoiceTile
-                    key={item.value}
+                    key={item.key}
                     delay={i}
                     title={item.label}
                     blurb={
@@ -731,7 +798,10 @@ export function CreateTournamentWizard() {
                           : `Included from the Club plan. You are on ${planInfo?.limits.label}.`
                         : item.blurb
                     }
-                    active={mode === item.value}
+                    active={
+                      mode === item.value &&
+                      Boolean(item.leaguePhase) === leaguePhase
+                    }
                     disabled={
                       modeLocked(item.value) && !oneOffCoversMode(item.value)
                     }
@@ -739,18 +809,92 @@ export function CreateTournamentWizard() {
                     glyph={<ModeGlyph kind={item.glyph} />}
                     onClick={() => {
                       setMode(item.value);
+                      setLeaguePhase(Boolean(item.leaguePhase));
+                      if (item.leaguePhase && advancePerGroup <= 2) {
+                        // A sensible start: half the field plays off.
+                        setAdvancePerGroup(
+                          Math.min(
+                            16,
+                            Math.max(4, Math.floor(Number(details.TournamentSize) / 2)),
+                          ),
+                        );
+                      } else if (!item.leaguePhase && advancePerGroup > 8) {
+                        setAdvancePerGroup(2);
+                      }
                       setTemplateId("");
                     }}
                   />
                 ))}
               </div>
-              {mode === "LEAGUE" || mode === "GROUPS" ? (
+              {isLeaguePhase ? (
+                <div className="flex flex-col gap-8">
+                  <div>
+                    <p className="mb-2 text-xs font-semibold uppercase tracking-[0.18em] text-white">
+                      League phase matches
+                    </p>
+                    <p className="mb-3 text-sm text-body">
+                      Everyone in one table. Each team either plays every other
+                      team, or a set number of different opponents (the
+                      Champions League plays 8).
+                    </p>
+                    <div className="flex flex-wrap gap-3">
+                      <ChoiceChip
+                        label="Everyone plays everyone"
+                        active={leagueMatches === 0}
+                        onClick={() => setLeagueMatches(0)}
+                      />
+                      <ChoiceChip
+                        label="Set number per team"
+                        active={leagueMatches > 0}
+                        onClick={() => {
+                          setLeagueMatches(8);
+                          setReturnLeg(false);
+                        }}
+                      />
+                    </div>
+                    {leagueMatches > 0 ? (
+                      <div className="mt-4 max-w-xs">
+                        <NumberInput
+                          min={1}
+                          max={63}
+                          label="Matches per team"
+                          value={leagueMatches}
+                          onChange={setLeagueMatches}
+                        />
+                        <p className="mt-2 text-xs text-body">
+                          Opponents are all different. With an odd number of
+                          teams, some play one match fewer.
+                        </p>
+                      </div>
+                    ) : null}
+                  </div>
+                  <div className="max-w-xs">
+                    <p className="mb-2 text-xs font-semibold uppercase tracking-[0.18em] text-white">
+                      Teams to knockout
+                    </p>
+                    <p className="mb-3 text-sm text-body">
+                      The top of the table goes through. If it is not 2, 4, 8,
+                      16 or 32, the best-placed teams get byes: 24 through
+                      means 1st to 8th skip the play-off round, like the
+                      Champions League.
+                    </p>
+                    <NumberInput
+                      min={2}
+                      max={64}
+                      value={advancePerGroup}
+                      onChange={setAdvancePerGroup}
+                    />
+                  </div>
+                </div>
+              ) : null}
+              {mode === "LEAGUE" ||
+              (mode === "GROUPS" && !(isLeaguePhase && leagueMatches > 0)) ? (
                 <div>
                   <p className="mb-3 text-xs font-semibold uppercase tracking-[0.18em] text-white">
                     Return leg
                   </p>
                   <p className="mb-3 text-sm text-body">
-                    {mode === "GROUPS"
+                    {isPlainGroups
                       ? "Play each pairing once in the group, or again with sides swapped."
                       : "Play each pairing once, or again with sides swapped."}
                   </p>
@@ -799,25 +943,66 @@ export function CreateTournamentWizard() {
               ) : null}
               {mode === "GROUPS" ? (
                 <div className="flex flex-col gap-8">
+                  {isPlainGroups ? (
                   <div>
                     <p className="mb-2 text-xs font-semibold uppercase tracking-[0.18em] text-white">
-                      Number of groups
+                      Group split
                     </p>
                     <p className="mb-3 text-sm text-body">
-                      Auto aims for about four teams per group. You can still
-                      move teams after groups are created, before fixtures.
+                      Choose how many groups, or how many teams go in each.
+                      You can still move teams after groups are created, before
+                      fixtures.
                     </p>
-                    <div className="flex flex-wrap gap-3">
-                      {[0, 2, 3, 4, 5, 6, 7, 8].map((n) => (
-                        <ChoiceChip
-                          key={n}
-                          label={n === 0 ? "Auto" : String(n)}
-                          active={groupCount === n}
-                          onClick={() => setGroupCount(n)}
-                        />
-                      ))}
+                    <div className="mb-4 flex flex-wrap gap-3">
+                      <ChoiceChip
+                        label="Number of groups"
+                        active={splitBy === "count"}
+                        onClick={() => setSplitBy("count")}
+                      />
+                      <ChoiceChip
+                        label="Teams per group"
+                        active={splitBy === "size"}
+                        onClick={() => {
+                          setSplitBy("size");
+                          if (groupSize === 0) setGroupSize(4);
+                        }}
+                      />
                     </div>
+                    {splitBy === "count" ? (
+                      <div className="flex flex-wrap gap-3">
+                        {[0, 2, 3, 4, 5, 6, 7, 8].map((n) => (
+                          <ChoiceChip
+                            key={n}
+                            label={n === 0 ? "Auto" : String(n)}
+                            active={groupCount === n}
+                            onClick={() => setGroupCount(n)}
+                          />
+                        ))}
+                      </div>
+                    ) : (
+                      <div className="flex flex-wrap gap-3">
+                        {[3, 4, 5, 6, 8].map((n) => (
+                          <ChoiceChip
+                            key={n}
+                            label={`${n} per group`}
+                            active={groupSize === n}
+                            onClick={() => setGroupSize(n)}
+                          />
+                        ))}
+                      </div>
+                    )}
+                    {groupPreview.length > 0 ? (
+                      <p className="mt-3 text-xs text-body">
+                        With {plannedTeams} teams: {groupPreview.length} groups
+                        of {groupPreview.join(", ")}.
+                        {splitBy === "size"
+                          ? " Groups are kept as even as possible and never go over the size."
+                          : ""}
+                      </p>
+                    ) : null}
                   </div>
+                  ) : null}
+                  {isPlainGroups ? (
                   <div className="max-w-xs">
                     <p className="mb-2 text-xs font-semibold uppercase tracking-[0.18em] text-white">
                       Advance per group
@@ -833,6 +1018,7 @@ export function CreateTournamentWizard() {
                       onChange={setAdvancePerGroup}
                     />
                   </div>
+                  ) : null}
                   <div>
                     <p className="mb-3 text-xs font-semibold uppercase tracking-[0.18em] text-white">
                       Ties on the table
@@ -853,6 +1039,7 @@ export function CreateTournamentWizard() {
                       />
                     </div>
                   </div>
+                  {isPlainGroups ? (
                   <div>
                     <p className="mb-3 text-xs font-semibold uppercase tracking-[0.18em] text-white">
                       Incomplete knockout
@@ -877,6 +1064,7 @@ export function CreateTournamentWizard() {
                       />
                     </div>
                   </div>
+                  ) : null}
                 </div>
               ) : null}
               {mode === "LEAGUE" || mode === "GROUPS" ? (
@@ -1520,16 +1708,36 @@ export function CreateTournamentWizard() {
                 label="Lobby"
                 value={`${details.TournamentSize} teams`}
               />
-              {mode === "GROUPS" ? (
+              {isPlainGroups ? (
                 <LoadoutRow
                   label="Groups"
-                  value={groupCount === 0 ? "Auto" : String(groupCount)}
+                  value={
+                    splitBy === "size"
+                      ? `${groupSize} per group`
+                      : groupCount === 0
+                        ? "Auto"
+                        : String(groupCount)
+                  }
+                />
+              ) : null}
+              {isLeaguePhase ? (
+                <LoadoutRow
+                  label="League"
+                  value={
+                    leagueMatches > 0
+                      ? `${leagueMatches} matches each`
+                      : "All play all"
+                  }
                 />
               ) : null}
               {mode === "GROUPS" ? (
                 <LoadoutRow
                   label="Advance"
-                  value={`${advancePerGroup} / group`}
+                  value={
+                    isLeaguePhase
+                      ? `Top ${advancePerGroup}`
+                      : `${advancePerGroup} / group`
+                  }
                 />
               ) : null}
               {mode === "LEAGUE" || mode === "GROUPS" ? (

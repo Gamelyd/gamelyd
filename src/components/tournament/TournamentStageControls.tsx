@@ -277,20 +277,34 @@ export function TournamentStageControls({
       onConfirm: handleDraw,
     },
     groups: {
-      title: "Create groups?",
-      message: `Registered teams will be split into ${
-        tournament.GroupCount > 0
-          ? `${tournament.GroupCount} groups`
-          : "groups"
-      } and registration will close. Nobody else can join.`,
-      confirmLabel: "Yes, create groups",
+      title: tournament.LeaguePhase ? "Start the league phase?" : "Create groups?",
+      message: tournament.LeaguePhase
+        ? "Every registered team goes into one league table and registration will close. Nobody else can join."
+        : `Registered teams will be split into ${
+            tournament.GroupSize > 0
+              ? `groups of up to ${tournament.GroupSize}`
+              : tournament.GroupCount > 0
+                ? `${tournament.GroupCount} groups`
+                : "groups"
+          } and registration will close. Nobody else can join.`,
+      confirmLabel: tournament.LeaguePhase
+        ? "Yes, start the league"
+        : "Yes, create groups",
       onConfirm: handleGroup,
     },
     groupFixtures: {
-      title: "Draw group fixtures?",
-      message: tournament.ReturnLeg
-        ? "Every pairing in a group is played twice (home and away). Teams can no longer be moved between groups after this."
-        : "Every team plays each other in its group once. Teams can no longer be moved between groups after this.",
+      title: tournament.LeaguePhase
+        ? "Draw league fixtures?"
+        : "Draw group fixtures?",
+      message: tournament.LeaguePhase
+        ? tournament.LeagueMatches > 0
+          ? `Each team plays ${tournament.LeagueMatches} different opponents in the league phase.`
+          : tournament.ReturnLeg
+            ? "Every team plays every other team twice (home and away) in the league phase."
+            : "Every team plays every other team once in the league phase."
+        : tournament.ReturnLeg
+          ? "Every pairing in a group is played twice (home and away). Teams can no longer be moved between groups after this."
+          : "Every team plays each other in its group once. Teams can no longer be moved between groups after this.",
       confirmLabel: "Yes, draw fixtures",
       onConfirm: handleDrawGroupStage,
     },
@@ -298,9 +312,11 @@ export function TournamentStageControls({
       title: "Advance to knockout?",
       message: manualQualifiers
         ? "Are you sure all scores have been recorded? This cannot be undone. Qualifiers from the table (and any points-tie decisions) will be seeded into a knockout bracket."
-        : `Are you sure all scores have been recorded? This cannot be undone. The top ${advancePerGroup} team${
-            advancePerGroup === 1 ? "" : "s"
-          } from each group will be seeded into a knockout bracket.`,
+        : tournament.LeaguePhase
+          ? `Are you sure all scores have been recorded? This cannot be undone. The top ${advancePerGroup} in the league table will be seeded into a knockout bracket, with byes for the best-placed teams if needed.`
+          : `Are you sure all scores have been recorded? This cannot be undone. The top ${advancePerGroup} team${
+              advancePerGroup === 1 ? "" : "s"
+            } from each group will be seeded into a knockout bracket.`,
       confirmLabel: "Yes, advance",
       onConfirm: handleAdvance,
     },
@@ -352,17 +368,32 @@ export function TournamentStageControls({
           !groupsCreated ? (
             <>
               <h2 className="mb-1 text-lg font-semibold text-white">
-                Create groups
+                {tournament.LeaguePhase ? "Start the league phase" : "Create groups"}
               </h2>
               <p className="mb-4 text-sm text-body">
+                {tournament.LeaguePhase ? (
+                  <>
+                    Put every registered team into one league table
+                    {tournament.Shuffle === "MANUAL"
+                      ? " in registration order"
+                      : " at random"}
+                    . Minimum 4 teams. The top {tournament.AdvancePerGroup || 2}{" "}
+                    go through to the knockout.
+                  </>
+                ) : (
+                  <>
                 Split registered teams into{" "}
-                {tournament.GroupCount > 0
+                {tournament.GroupSize > 0
+                  ? `groups of up to ${tournament.GroupSize} (kept as even as possible)`
+                  : tournament.GroupCount > 0
                   ? `${tournament.GroupCount} groups`
                   : "groups (auto, about four teams each)"}
                 {tournament.Shuffle === "MANUAL"
                   ? " in registration order"
                   : " at random"}
                 . Minimum 7 teams. You can move teams before drawing fixtures.
+                  </>
+                )}
               </p>
               <Button loading={busy} onClick={() => setPending("groups")}>
                 Create groups
@@ -371,20 +402,36 @@ export function TournamentStageControls({
           ) : !groupStageDrawn ? (
             <>
               <h2 className="mb-1 text-lg font-semibold text-white">
-                Draw group fixtures
+                {tournament.LeaguePhase
+                  ? "Draw league fixtures"
+                  : "Draw group fixtures"}
               </h2>
               <p className="mb-4 text-sm text-body">
-                Generate a round-robin inside every group
-                {tournament.ReturnLeg
-                  ? ": each pairing once, then again with sides swapped"
-                  : ": each team plays the others in its group once"}
-                . Teams can no longer be moved between groups afterwards.
+                {tournament.LeaguePhase ? (
+                  tournament.LeagueMatches > 0 ? (
+                    `Each team plays ${tournament.LeagueMatches} different opponents.`
+                  ) : tournament.ReturnLeg ? (
+                    "Every team plays every other team twice, home and away."
+                  ) : (
+                    "Every team plays every other team once."
+                  )
+                ) : (
+                  <>
+                    Generate a round-robin inside every group
+                    {tournament.ReturnLeg
+                      ? ": each pairing once, then again with sides swapped"
+                      : ": each team plays the others in its group once"}
+                    . Teams can no longer be moved between groups afterwards.
+                  </>
+                )}
               </p>
               <Button
                 loading={busy}
                 onClick={() => setPending("groupFixtures")}
               >
-                Draw group fixtures
+                {tournament.LeaguePhase
+                  ? "Draw league fixtures"
+                  : "Draw group fixtures"}
               </Button>
             </>
           ) : !knockoutDrawn ? (
@@ -398,8 +445,12 @@ export function TournamentStageControls({
                     ? picksComplete
                       ? "All group matches are in. Seed the qualifiers into the knockout bracket."
                       : "Teams finished level on points. Break the tie on the Groups tab, then come back to advance."
-                    : `All group matches are in. The top ${advancePerGroup} from each group will be seeded into the knockout bracket.`
-                  : "Record every group result from the Fixtures tab to unlock the knockout stage."}
+                    : tournament.LeaguePhase
+                      ? `All league matches are in. The top ${advancePerGroup} will be seeded into the knockout bracket.`
+                      : `All group matches are in. The top ${advancePerGroup} from each group will be seeded into the knockout bracket.`
+                  : tournament.LeaguePhase
+                    ? "Record every league result from the Fixtures tab to unlock the knockout stage."
+                    : "Record every group result from the Fixtures tab to unlock the knockout stage."}
               </p>
               <Button loading={busy} onClick={requestAdvance}>
                 Advance to knockout

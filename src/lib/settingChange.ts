@@ -12,6 +12,8 @@ export const SERIOUS_SETTING_KEYS = [
   "ReturnLeg",
   "AdvancePerGroup",
   "GroupCount",
+  "GroupSize",
+  "LeagueMatches",
   "PointSystem",
   "OwnerCanSelectQualifiers",
   "KnockoutFormat",
@@ -75,11 +77,20 @@ export function summarizeSettingPatch(
   if (value.AdvancePerGroup !== undefined) {
     parts.push(`Advance ${String(value.AdvancePerGroup)} per group`);
   }
-  if (value.GroupCount !== undefined) {
+  if (value.GroupSize !== undefined && Number(value.GroupSize) > 0) {
+    parts.push(`${String(value.GroupSize)} teams per group`);
+  } else if (value.GroupCount !== undefined) {
     parts.push(
       Number(value.GroupCount) === 0
         ? "Auto group count"
         : `${String(value.GroupCount)} groups`,
+    );
+  }
+  if (value.LeagueMatches !== undefined) {
+    parts.push(
+      Number(value.LeagueMatches) === 0
+        ? "Everyone plays everyone in the league phase"
+        : `${String(value.LeagueMatches)} league matches per team`,
     );
   }
   if (value.PointSystem && typeof value.PointSystem === "object") {

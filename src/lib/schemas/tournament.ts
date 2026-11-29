@@ -40,7 +40,7 @@ export type TournamentGroup = z.infer<typeof tournamentGroupSchema>;
 
 /** How many teams from each group advance to the knockout stage. */
 export const advanceGroupStageInputSchema = z.object({
-  AdvancePerGroup: z.coerce.number().int().min(1).max(8).default(2),
+  AdvancePerGroup: z.coerce.number().int().min(1).max(64).default(2),
 });
 export type AdvanceGroupStageInput = z.infer<
   typeof advanceGroupStageInputSchema
@@ -200,6 +200,22 @@ export const tournamentSchema = z.object({
    */
   GroupCount: z.number().int().min(0).max(8).default(0),
   /**
+   * Teams per group. When above 0 it wins over GroupCount: the draw makes as
+   * many groups as it takes so none is bigger than this, as even as possible.
+   */
+  GroupSize: z.number().int().min(0).max(16).default(0),
+  /**
+   * Champions League style: one league table of every team instead of groups,
+   * then the top AdvancePerGroup go into a knockout seeded by league position.
+   * Runs on the groups engine with a single group.
+   */
+  LeaguePhase: z.boolean().default(false),
+  /**
+   * League phase only. How many matches each team plays, against different
+   * opponents. 0 means everyone plays everyone.
+   */
+  LeagueMatches: z.number().int().min(0).max(63).default(0),
+  /**
    * When true, the tournament owner (and co-managers) can drag teams between
    * groups before fixtures are drawn. When false, only a platform admin can.
    * Missing on older documents - treated as true so existing events keep
@@ -275,8 +291,11 @@ export const saveTournamentInputSchema = z.object({
   PointSystem: pointSystemSchema.optional(),
   OrgId: z.string().max(LIMITS.id).optional().default(""),
   ReturnLeg: z.boolean().optional().default(false),
-  AdvancePerGroup: z.coerce.number().int().min(1).max(8).optional().default(2),
+  AdvancePerGroup: z.coerce.number().int().min(1).max(64).optional().default(2),
   GroupCount: z.coerce.number().int().min(0).max(8).optional().default(0),
+  GroupSize: z.coerce.number().int().min(0).max(16).optional().default(0),
+  LeaguePhase: z.boolean().optional().default(false),
+  LeagueMatches: z.coerce.number().int().min(0).max(63).optional().default(0),
   OwnerCanSelectQualifiers: z.boolean().optional().default(false),
   KnockoutFormat: knockoutFormatSchema.optional().default("SINGLE"),
   KnockoutFinalsSeries: z.boolean().optional().default(false),
@@ -342,8 +361,10 @@ export const editTournamentInputSchema = z
     Description: z.string().max(LIMITS.description).optional(),
     TimeZone: z.string().max(LIMITS.timezone).optional(),
     ReturnLeg: z.boolean().optional(),
-    AdvancePerGroup: z.coerce.number().int().min(1).max(8).optional(),
+    AdvancePerGroup: z.coerce.number().int().min(1).max(64).optional(),
     GroupCount: z.coerce.number().int().min(0).max(8).optional(),
+    GroupSize: z.coerce.number().int().min(0).max(16).optional(),
+    LeagueMatches: z.coerce.number().int().min(0).max(63).optional(),
     PointSystem: pointSystemSchema.optional(),
     OwnerCanSelectQualifiers: z.boolean().optional(),
     KnockoutFormat: knockoutFormatSchema.optional(),

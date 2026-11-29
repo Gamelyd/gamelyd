@@ -176,11 +176,61 @@ function reduceClashes<T>(
   }
 }
 
+/**
+ * Seed positions in bracket order for a bracket of `size` (a power of two):
+ * 1 v 8, 4 v 5, 2 v 7, 3 v 6 for eight. Reading adjacent pairs gives the first
+ * round, and adjacent winners meet next, so the top two seeds can only meet in
+ * the final and the top four only from the semi-finals.
+ */
+export function bracketOrder(size: number): number[] {
+  let order = [1];
+  while (order.length < size) {
+    const next = order.length * 2;
+    order = order.flatMap((seed) => [seed, next + 1 - seed]);
+  }
+  return order;
+}
+
+function nextPowerOfTwo(value: number): number {
+  let size = 1;
+  while (size < value) size *= 2;
+  return size;
+}
+
+/**
+ * Seeds a knockout from one league table, Champions League style: the bracket
+ * is rounded up to a power of two and the best-placed teams take the byes.
+ * 24 through means 1st-8th go straight to the round of 16 while 9th plays
+ * 24th, 10th plays 23rd and so on, and the winner of 16th v 17th meets 1st.
+ *
+ * `ranked` is best first. A missing opponent is a bye.
+ */
+export function seedByTablePosition<T>(ranked: T[]): [T, T | undefined][] {
+  if (ranked.length === 0) return [];
+  if (ranked.length === 1) return [[ranked[0], undefined]];
+  const order = bracketOrder(nextPowerOfTwo(ranked.length));
+  const pairs: [T, T | undefined][] = [];
+  for (let i = 0; i < order.length; i += 2) {
+    // Bracket order always lists the better seed first.
+    pairs.push([ranked[order[i] - 1], ranked[order[i + 1] - 1]]);
+  }
+  return pairs;
+}
+
 /** Placeholder labels for the bracket before anyone has qualified. */
 export function groupPlaceholderPairs(
   groupNames: string[],
   advancePerGroup: number,
 ): [string, string | undefined][] {
+  // One table (a league phase) has no groups to cross: seed by position.
+  if (groupNames.length === 1) {
+    return seedByTablePosition(
+      Array.from(
+        { length: Math.max(2, advancePerGroup) },
+        (_, p) => `${groupNames[0]} ${placeName(p + 1)}`,
+      ),
+    );
+  }
   const entries: SeedEntry<string>[] = [];
   for (let p = 0; p < Math.max(1, advancePerGroup); p += 1) {
     for (const name of groupNames) {

@@ -148,6 +148,9 @@ export interface TournamentDoc {
   Managers?: string[];
   AdvancePerGroup?: number;
   GroupCount?: number;
+  GroupSize?: number;
+  LeaguePhase?: boolean;
+  LeagueMatches?: number;
   OwnerCanReshuffleGroups?: boolean;
   OwnerCanAddParticipants?: boolean;
   OwnerCanSelectQualifiers?: boolean;

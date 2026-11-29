@@ -46,7 +46,9 @@ export function GroupStandings({
     ? hasPicks
       ? "Highlighted teams qualify. A public reason is shown where the organiser broke a points tie."
       : ""
-    : `Top ${advancePerGroup} of each group qualify for the knockout stage.`;
+    : sections.length === 1
+      ? `Top ${advancePerGroup} qualify for the knockout stage.`
+      : `Top ${advancePerGroup} of each group qualify for the knockout stage.`;
 
   return (
     <div className="space-y-3 py-2">

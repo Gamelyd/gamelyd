@@ -96,6 +96,11 @@ import { FALLBACKS } from "@/lib/icons";
 import { playerIconForUser } from "@/server/services/iconService";
 import { isKnockoutDraw } from "@/lib/drawKind";
 import {
+  LEAGUE_PHASE_GROUP,
+  dealIntoGroups,
+  planGroupCount,
+} from "@/lib/groupSplit";
+import {
   planSubstitution,
   substituteInGroups,
   substitutedDraw,
@@ -249,6 +254,20 @@ export async function saveTournament(
   /** Set when a one-off payment cleared: enforce the paid tier, not the host's plan. */
   paidTier?: Plan,
 ): Promise<Tournament> {
+  if (input.TournamentMode === "GROUPS" && input.LeaguePhase) {
+    const through = input.AdvancePerGroup || 2;
+    if (through < 2) {
+      throw new ServiceError("At least 2 teams need to reach the knockout");
+    }
+    if (through >= input.TournamentSize) {
+      throw new ServiceError(
+        "Fewer teams than the whole league need to go through to the knockout",
+      );
+    }
+  } else if (input.TournamentMode === "GROUPS" && (input.AdvancePerGroup || 2) > 8) {
+    throw new ServiceError("At most 8 teams can advance from each group");
+  }
+
   const col = await tournaments();
   const now = new Date().toISOString();
   const _id = new ObjectId();
@@ -406,7 +425,19 @@ export async function saveTournament(
     DisqualifiedTeams: [],
     AdvancePerGroup:
       input.TournamentMode === "GROUPS" ? input.AdvancePerGroup || 2 : 2,
-    GroupCount: input.TournamentMode === "GROUPS" ? input.GroupCount || 0 : 0,
+    GroupCount:
+      input.TournamentMode === "GROUPS" && !input.LeaguePhase
+        ? input.GroupCount || 0
+        : 0,
+    GroupSize:
+      input.TournamentMode === "GROUPS" && !input.LeaguePhase
+        ? input.GroupSize || 0
+        : 0,
+    LeaguePhase: input.TournamentMode === "GROUPS" && Boolean(input.LeaguePhase),
+    LeagueMatches:
+      input.TournamentMode === "GROUPS" && input.LeaguePhase
+        ? input.LeagueMatches || 0
+        : 0,
     KnockoutFormat:
       input.TournamentMode === "MULTIPLAYER" ||
       input.TournamentMode === "GROUPS"
@@ -427,9 +458,10 @@ export async function saveTournament(
       input.TournamentMode === "LEAGUE" || input.TournamentMode === "GROUPS"
         ? input.TieBreaker || "GOAL_DIFF"
         : "GOAL_DIFF",
-    // Only a group stage produces spare places to fill.
+    // Only a group stage produces spare places to fill. A league phase gives
+    // its spare places to the top seeds as byes instead.
     FillWithBestLosers:
-      input.TournamentMode === "GROUPS"
+      input.TournamentMode === "GROUPS" && !input.LeaguePhase
         ? Boolean(input.FillWithBestLosers)
         : false,
     BrLobbyCount:
@@ -2476,6 +2508,14 @@ async function applyTournamentSettings(
     set.GroupCount = input.GroupCount;
     set.groupcount = input.GroupCount;
   }
+  if (input.GroupSize !== undefined) {
+    set.GroupSize = input.GroupSize;
+    set.groupsize = input.GroupSize;
+  }
+  if (input.LeagueMatches !== undefined) {
+    set.LeagueMatches = input.LeagueMatches;
+    set.leaguematches = input.LeagueMatches;
+  }
   if (input.PointSystem !== undefined) {
     set.PointSystem = {
       Win: input.PointSystem.Win,
@@ -2673,6 +2713,12 @@ async function validateSettingsInput(
     if (current.TournamentMode !== "GROUPS") {
       throw new ServiceError("Advance per group only applies to groups");
     }
+    if (!current.LeaguePhase && input.AdvancePerGroup > 8) {
+      throw new ServiceError("At most 8 teams can advance from each group");
+    }
+    if (current.LeaguePhase && input.AdvancePerGroup < 2) {
+      throw new ServiceError("At least 2 teams need to reach the knockout");
+    }
     // The knockout is built from this number once, at the draw. Changing it
     // afterwards cannot reshape a bracket people are already playing, so the
     // setting would just sit there disagreeing with what everyone can see.
@@ -2692,9 +2738,14 @@ async function validateSettingsInput(
       }
     }
   }
-  if (input.GroupCount !== undefined) {
-    if (current.TournamentMode !== "GROUPS") {
-      throw new ServiceError("Group count only applies to groups");
+  if (input.GroupCount !== undefined || input.GroupSize !== undefined) {
+    if (current.TournamentMode !== "GROUPS" || current.LeaguePhase) {
+      throw new ServiceError("Group count and size only apply to groups");
+    }
+  }
+  if (input.LeagueMatches !== undefined) {
+    if (current.TournamentMode !== "GROUPS" || !current.LeaguePhase) {
+      throw new ServiceError("Matches per team only applies to a league phase");
     }
   }
   if (input.PointSystem !== undefined) {
@@ -2931,11 +2982,18 @@ export async function groupTournament(
     .find(asDocFilter<RegisterTournamentDoc>(byAnyTournamentId(ids)))
     .toArray();
 
-  if (regDocs.length < 7) {
-    throw new ServiceError("You need at least 7 teams to group a tournament");
+  const current = serializeTournament(tournament);
+  // A league phase is one table, so it only needs enough teams for a
+  // knockout to follow. Groups need enough for at least two real groups.
+  const minTeams = current.LeaguePhase ? 4 : 7;
+  if (regDocs.length < minTeams) {
+    throw new ServiceError(
+      current.LeaguePhase
+        ? "You need at least 4 teams to start the league phase"
+        : "You need at least 7 teams to group a tournament",
+    );
   }
 
-  const current = serializeTournament(tournament);
   const checkedIn = new Set(
     regDocs
       .map(serializeRegistration)
@@ -2958,16 +3016,20 @@ export async function groupTournament(
     })
     .filter((t) => !dq.has(t.TeamName) && checkedIn.has(t.TeamName));
 
-  if (teams.length < 7) {
+  if (teams.length < minTeams) {
     throw new ServiceError(
       current.CheckInRequired
-        ? "At least 7 teams need to check in before you can create groups"
-        : "You need at least 7 teams to group a tournament",
+        ? `At least ${minTeams} teams need to check in before you can ${current.LeaguePhase ? "start the league phase" : "create groups"}`
+        : current.LeaguePhase
+          ? "You need at least 4 teams to start the league phase"
+          : "You need at least 7 teams to group a tournament",
     );
   }
   const groups = buildGroups(teams, {
     shuffle: current.Shuffle === "AUTOMATIC",
     groupCount: current.GroupCount || 0,
+    groupSize: current.GroupSize || 0,
+    leaguePhase: current.LeaguePhase,
   });
   const now = new Date().toISOString();
   await col.updateOne(
@@ -3174,22 +3236,33 @@ export async function relatedTournamentIds(id: string): Promise<string[]> {
 
 function buildGroups(
   teams: Teams[],
-  opts: { shuffle: boolean; groupCount: number },
+  opts: {
+    shuffle: boolean;
+    groupCount: number;
+    groupSize: number;
+    leaguePhase: boolean;
+  },
 ): TournamentGroup[] {
-  const ordered = opts.shuffle
-    ? [...teams].sort(() => Math.random() - 0.5)
-    : [...teams];
-  const autoCount = Math.max(2, Math.ceil(ordered.length / 4));
-  const maxCount = Math.max(2, Math.floor(ordered.length / 2));
-  let groupCount =
-    opts.groupCount > 0 ? opts.groupCount : autoCount;
-  groupCount = Math.min(Math.max(2, groupCount), maxCount);
-  const groups: TournamentGroup[] = Array.from(
-    { length: groupCount },
-    (_, i) => ({ GroupName: `Group ${String.fromCharCode(65 + i)}`, Teams: [] }),
-  );
-  ordered.forEach((team, index) => {
-    groups[index % groupCount].Teams.push(team);
+  const ordered = opts.shuffle ? shuffled(teams) : [...teams];
+  // League phase: one table with everyone in it.
+  if (opts.leaguePhase) {
+    return [{ GroupName: LEAGUE_PHASE_GROUP, Teams: ordered }];
+  }
+  const groupCount = planGroupCount(ordered.length, {
+    groupCount: opts.groupCount,
+    groupSize: opts.groupSize,
   });
-  return groups;
+  return dealIntoGroups(ordered, groupCount).map((members, i) => ({
+    GroupName: `Group ${String.fromCharCode(65 + i)}`,
+    Teams: members,
+  }));
+}
+
+function shuffled<T>(items: T[]): T[] {
+  const out = [...items];
+  for (let i = out.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [out[i], out[j]] = [out[j], out[i]];
+  }
+  return out;
 }

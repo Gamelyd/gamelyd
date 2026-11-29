@@ -1,7 +1,9 @@
 import { test, describe } from "node:test";
 import assert from "node:assert/strict";
 import {
+  bracketOrder,
   groupPlaceholderPairs,
+  seedByTablePosition,
   seedKnockoutPairs,
   type SeedEntry,
 } from "@/lib/knockoutSeed";
@@ -229,4 +231,28 @@ describe("clashes when best losers fill the bracket", () => {
       assert.ok(Number(a[0]) <= Number(b[0]), `${a} should not trail ${b}`);
     }
   });
+});
+
+test("bracket order keeps the top seeds apart", () => {
+  assert.deepEqual(bracketOrder(8), [1, 8, 4, 5, 2, 7, 3, 6]);
+});
+
+test("league phase: 24 through gives 1st-8th byes, 9th v 24th", () => {
+  const ranked = Array.from({ length: 24 }, (_, i) => i + 1);
+  const pairs = seedByTablePosition(ranked);
+  assert.equal(pairs.length, 16);
+  const byes = pairs.filter(([, b]) => b === undefined).map(([a]) => a);
+  assert.deepEqual(byes.sort((a, b) => a - b), [1, 2, 3, 4, 5, 6, 7, 8]);
+  assert.deepEqual(pairs[0], [1, undefined]);
+  assert.deepEqual(pairs[1], [16, 17]);
+  assert.ok(pairs.some(([a, b]) => a === 9 && b === 24));
+});
+
+test("league phase: 8 through is 1v8, 4v5, 2v7, 3v6", () => {
+  assert.deepEqual(seedByTablePosition([1, 2, 3, 4, 5, 6, 7, 8]), [
+    [1, 8],
+    [4, 5],
+    [2, 7],
+    [3, 6],
+  ]);
 });

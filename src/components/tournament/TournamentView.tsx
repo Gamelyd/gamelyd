@@ -112,6 +112,7 @@ import { PageTour } from "@/components/help/PageTour";
 import { TOURNAMENT_TOUR } from "@/components/help/tours";
 import { useHelp } from "@/context/HelpContext";
 import { helpTarget } from "@/lib/help";
+import { groupSplitLabel } from "@/lib/groupSplit";
 
 type Tab =
   | "details"
@@ -797,9 +798,13 @@ export function TournamentView({
     if (isGroups && groupsCreated && !groupStageDrawn) {
       return {
         step: "group-fixtures",
-        title: "Groups are set",
-        body: "Your groups are drawn. Generate the group fixtures so every team can see who they play.",
-        cta: "Draw group fixtures",
+        title: tournament.LeaguePhase ? "League table is set" : "Groups are set",
+        body: tournament.LeaguePhase
+          ? "Every team is in the league table. Generate the league fixtures so every team can see who they play."
+          : "Your groups are drawn. Generate the group fixtures so every team can see who they play.",
+        cta: tournament.LeaguePhase
+          ? "Draw league fixtures"
+          : "Draw group fixtures",
       };
     }
     // Nothing started yet and the field is set: prompt to kick things off.
@@ -811,10 +816,16 @@ export function TournamentView({
       return {
         step: "start",
         title: full ? "All teams are in" : "Registration has closed",
-        body: isGroups
-          ? "Every slot is filled. Check the registered teams are correct, then create your groups to lock the roster."
-          : "Every slot is filled. Check the registered teams are correct, then draw the fixtures to lock the roster.",
-        cta: isGroups ? "Create groups" : "Draw fixtures",
+        body: tournament.LeaguePhase
+          ? "Every slot is filled. Check the registered teams are correct, then start the league phase to lock the roster."
+          : isGroups
+            ? "Every slot is filled. Check the registered teams are correct, then create your groups to lock the roster."
+            : "Every slot is filled. Check the registered teams are correct, then draw the fixtures to lock the roster.",
+        cta: tournament.LeaguePhase
+          ? "Start the league phase"
+          : isGroups
+            ? "Create groups"
+            : "Draw fixtures",
       };
     }
     return null;
@@ -950,7 +961,7 @@ export function TournamentView({
                   </Tag>
                 ) : null}
                 <Tag tone="outline" size="md" className="border-primary/25">
-                  {tournament.TournamentMode}
+                  {tournament.LeaguePhase ? "LEAGUE + KNOCKOUT" : tournament.TournamentMode}
                 </Tag>
                 {(tournament.CatalogKind || GAMES_KIND) !== GAMES_KIND ? (
                   <Tag tone="outline" size="md" uppercase={false} className="border-primary/25">
@@ -2025,22 +2036,34 @@ function Details({
       : []),
     ...(tournament.TournamentMode === "GROUPS"
       ? [
-          {
-            label: "Groups",
-            value:
-              tournament.GroupCount > 0
-                ? String(tournament.GroupCount)
-                : "Auto",
-          },
-          {
-            label: "Advance per group",
-            value: `${tournament.AdvancePerGroup || 2}`,
-          },
+          ...(tournament.LeaguePhase
+            ? [
+                {
+                  label: "League phase",
+                  value:
+                    tournament.LeagueMatches > 0
+                      ? `${tournament.LeagueMatches} matches per team`
+                      : "Everyone plays everyone",
+                },
+                {
+                  label: "Teams to knockout",
+                  value: `Top ${tournament.AdvancePerGroup || 2}`,
+                },
+              ]
+            : [
+                { label: "Groups", value: groupSplitLabel(tournament) },
+                {
+                  label: "Advance per group",
+                  value: `${tournament.AdvancePerGroup || 2}`,
+                },
+              ]),
           {
             label: "Qualification",
             value: tournament.OwnerCanSelectQualifiers
               ? "Table, with host pick if level on points"
-              : "Top of each group table",
+              : tournament.LeaguePhase
+                ? "Top of the league table"
+                : "Top of each group table",
           },
         ]
       : []),

@@ -204,6 +204,9 @@ export function serializeTournamentCompat(doc: TournamentDoc): Tournament {
     AdvancePerGroup:
       readNumber(raw, ["AdvancePerGroup", "advancepergroup"]) || 2,
     GroupCount: readNumber(raw, ["GroupCount", "groupcount"]),
+    GroupSize: readNumber(raw, ["GroupSize", "groupsize"]),
+    LeaguePhase: readBool(raw, ["LeaguePhase", "leaguephase"]),
+    LeagueMatches: readNumber(raw, ["LeagueMatches", "leaguematches"]),
     OwnerCanReshuffleGroups: ownerCanReshuffleGroups(raw),
     OwnerCanAddParticipants: readBool(raw, [
       "OwnerCanAddParticipants",

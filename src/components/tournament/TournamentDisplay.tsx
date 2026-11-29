@@ -18,10 +18,13 @@ function formatDate(date: string): string {
   });
 }
 
-function modeLabel(mode: Tournament["TournamentMode"]): string {
+function modeLabel(
+  mode: Tournament["TournamentMode"],
+  leaguePhase = false,
+): string {
   if (mode === "LEAGUE") return "League";
   if (mode === "BATTLEROYALE") return "Battle Royale";
-  if (mode === "GROUPS") return "Groups";
+  if (mode === "GROUPS") return leaguePhase ? "League + knockout" : "Groups";
   return "Knockout";
 }
 
@@ -71,7 +74,7 @@ export function TournamentDisplay({ tournament }: { tournament: Tournament }) {
           <p className="mt-2 truncate text-sm text-body">
             {[
               tournament.Platform || "Cross platform",
-              modeLabel(tournament.TournamentMode),
+              modeLabel(tournament.TournamentMode, tournament.LeaguePhase),
               teamLabel(tournament.Team),
               formatDate(tournament.Date),
             ].join(" · ")}

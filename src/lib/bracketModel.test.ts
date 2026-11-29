@@ -10,6 +10,7 @@ import {
   teamRoute,
 } from "@/lib/bracketModel";
 import type { Draw, Teams } from "@/lib/schemas/draw";
+import { seedByTablePosition } from "@/lib/knockoutSeed";
 import { knockoutRoundsForBracket } from "@/lib/knockoutSeries";
 
 const cols = (...counts: number[]) => counts.map((n) => ({ length: n }));
@@ -393,5 +394,43 @@ describe("staleSeries", () => {
     ];
     // The right semi now sends G, not E.
     assert.deepEqual([...staleSeries(model(draws))], ["final"]);
+  });
+});
+
+describe("league phase bracket with byes", () => {
+  const team = (TeamName: string) => ({ TeamName }) as unknown as Teams;
+
+  test("1st waits on its bye and meets the winner of 16th v 17th", () => {
+    const ranked = Array.from({ length: 24 }, (_, i) => `P${i + 1}`);
+    const firstRound = seedByTablePosition(ranked).map(([a, b], i) => {
+      const bye = b === undefined;
+      // Every play-off tie is won by the better seed.
+      return {
+        DrawId: `r1-${i}`,
+        SeriesId: `r1-${i}`,
+        Leg: 1,
+        Stage: 1,
+        Group: "",
+        Kind: "",
+        BRTeams: [],
+        Team1: team(a),
+        Team2: bye ? undefined : team(b as string),
+        Team1Score: bye ? 0 : 1,
+        Team2Score: 0,
+        Winner: "Team1",
+        Played: true,
+      } as unknown as Draw;
+    });
+    const model = buildBracketModel({
+      knockoutLive: true,
+      rounds: [{ stage: 1, matches: firstRound }],
+    });
+    const ready = readyMatches(model);
+    assert.equal(ready.length, 8);
+    const pairs = ready.map((m) => [m.team1.TeamName, m.team2?.TeamName]);
+    assert.deepEqual(pairs[0], ["P1", "P16"]);
+    assert.ok(ready.every((m) => m.stage === 2));
+    const names = new Set(pairs.flat());
+    for (let s = 1; s <= 16; s++) assert.ok(names.has(`P${s}`));
   });
 });

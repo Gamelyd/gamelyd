@@ -52,7 +52,9 @@ export function tournamentShareDescription(tournament: Tournament): string {
     tournament.TournamentMode === "BATTLEROYALE"
       ? "Battle Royale"
       : tournament.TournamentMode === "GROUPS"
-        ? "Groups"
+        ? tournament.LeaguePhase
+          ? "League + knockout"
+          : "Groups"
         : tournament.TournamentMode === "LEAGUE"
           ? "League"
           : "Knockout",

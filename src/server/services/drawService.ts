@@ -50,6 +50,7 @@ import {
 import { computeLeagueStandings, standingToTeam } from "@/lib/leagueStandings";
 import type { AdvanceGroupStageInput } from "@/lib/schemas/tournament";
 import {
+  seedByTablePosition,
   seedKnockoutPairs,
   type SeedEntry,
 } from "@/lib/knockoutSeed";
@@ -84,6 +85,7 @@ import {
   computeBrStandings,
 } from "@/lib/brStandings";
 import type { KnockoutFormat } from "@/lib/schemas/common";
+import { circleRoundRobin, leaguePhasePairings } from "@/lib/roundRobin";
 
 function emptyTeamFrom(team: Teams): Teams {
   return {
@@ -581,7 +583,13 @@ export async function drawGroupStage(tournamentId: string): Promise<Draw[]> {
   let maxStage = 0;
 
   for (const group of tournament.Groups) {
-    const pairings = circleRoundRobin(group.Teams, tournament.ReturnLeg);
+    const pairings = tournament.LeaguePhase
+      ? leaguePhasePairings(
+          group.Teams,
+          tournament.LeagueMatches || 0,
+          tournament.ReturnLeg,
+        )
+      : circleRoundRobin(group.Teams, tournament.ReturnLeg);
     for (const pair of pairings) {
       maxStage = Math.max(maxStage, pair.stage);
       const _id = new ObjectId();
@@ -695,7 +703,16 @@ export async function advanceGroupStage(
     disqualified,
   );
 
-  const pairs = seedKnockoutPairs(qualifiers);
+  // One table (a league phase) seeds by finishing position with byes for the
+  // top teams; several groups cross over so group-mates do not meet at once.
+  const pairs =
+    tournament.Groups.length === 1
+      ? seedByTablePosition(
+          [...qualifiers]
+            .sort((a, b) => a.position - b.position)
+            .map((entry) => entry.value),
+        )
+      : seedKnockoutPairs(qualifiers);
   if (pairs.length === 0) {
     throw new ServiceError("Not enough qualifiers to make a knockout stage");
   }
@@ -1372,41 +1389,6 @@ function shuffleTeams(teams: Teams[]): Teams[] {
     [ordered[i], ordered[j]] = [ordered[j], ordered[i]];
   }
   return ordered;
-}
-
-function circleRoundRobin(
-  teams: Teams[],
-  returnLeg: boolean,
-): { stage: number; team1: Teams; team2: Teams }[] {
-  const rotation: (Teams | null)[] = [...teams];
-  if (rotation.length % 2 === 1) rotation.push(null);
-
-  const n = rotation.length;
-  const rounds = n - 1;
-  const half = n / 2;
-  const firstHalf: { stage: number; team1: Teams; team2: Teams }[] = [];
-
-  for (let round = 0; round < rounds; round++) {
-    for (let i = 0; i < half; i++) {
-      const home = rotation[i];
-      const away = rotation[n - 1 - i];
-      if (!home || !away) continue;
-      firstHalf.push({ stage: round + 1, team1: home, team2: away });
-    }
-    const last = rotation.pop();
-    if (last !== undefined) rotation.splice(1, 0, last);
-  }
-
-  if (!returnLeg) return firstHalf;
-
-  return [
-    ...firstHalf,
-    ...firstHalf.map((pair) => ({
-      stage: pair.stage + rounds,
-      team1: pair.team2,
-      team2: pair.team1,
-    })),
-  ];
 }
 
 async function maybeFinishLeague(draw: Draw): Promise<void> {

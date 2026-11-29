@@ -130,7 +130,7 @@ export function TournamentManageView({
             {tournament.Name}
           </h1>
           <p className="mt-1 text-sm text-body">
-            {tournament.GameName} · {tournament.TournamentMode} ·{" "}
+            {tournament.GameName} · {tournament.LeaguePhase ? "LEAGUE + KNOCKOUT" : tournament.TournamentMode} ·{" "}
             {tournament.Date}
           </p>
         </div>

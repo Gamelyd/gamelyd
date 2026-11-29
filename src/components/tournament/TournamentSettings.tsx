@@ -53,7 +53,8 @@ export function EditTournamentSettings({
     isGroups || tournament.TournamentMode === "LEAGUE";
   const showCore = true;
   const showReturnLeg = isTable;
-  const showGroupCount = isGroups;
+  const isLeaguePhase = isGroups && tournament.LeaguePhase;
+  const showGroupCount = isGroups && !isLeaguePhase;
   const showAdvance = isGroups;
   const showPoints = isTable;
   const showQualifiers = isGroups;
@@ -77,6 +78,7 @@ export function EditTournamentSettings({
     | "returnLeg"
     | "advance"
     | "groups"
+    | "leagueMatches"
     | "points"
     | "qualifiers"
     | "knockout"
@@ -103,8 +105,9 @@ export function EditTournamentSettings({
   const [advancePerGroup, setAdvancePerGroup] = useState(
     String(tournament.AdvancePerGroup || 2),
   );
-  const [groupCount, setGroupCount] = useState(
-    String(tournament.GroupCount || 0),
+  const [groupCount, setGroupCount] = useState(groupSplitValue(tournament));
+  const [leagueMatches, setLeagueMatches] = useState(
+    String(tournament.LeagueMatches || 0),
   );
   const [pointsWin, setPointsWin] = useState(
     String(tournament.PointSystem?.Win ?? 3),
@@ -178,7 +181,8 @@ export function EditTournamentSettings({
     setNote(tournament.Note);
     setReturnLeg(tournament.ReturnLeg);
     setAdvancePerGroup(String(tournament.AdvancePerGroup || 2));
-    setGroupCount(String(tournament.GroupCount || 0));
+    setGroupCount(groupSplitValue(tournament));
+    setLeagueMatches(String(tournament.LeagueMatches || 0));
     setPointsWin(String(tournament.PointSystem?.Win ?? 3));
     setPointsDraw(String(tournament.PointSystem?.Draw ?? 1));
     setPickQualifiers(tournament.OwnerCanSelectQualifiers);
@@ -274,11 +278,29 @@ export function EditTournamentSettings({
     );
   };
 
-  const changeGroupCount = (next: number) => {
-    if (next === (tournament.GroupCount || 0) || locked) return;
-    setGroupCount(String(next));
-    askToSave("groups", { GroupCount: next }, () =>
-      setGroupCount(String(tournament.GroupCount || 0)),
+  /** "4" is four groups; "size:4" is four teams per group. */
+  const changeGroupSplit = (next: string) => {
+    if (next === groupSplitValue(tournament) || locked) return;
+    setGroupCount(next);
+    const patch = next.startsWith("size:")
+      ? { GroupSize: Number(next.slice(5)), GroupCount: 0 }
+      : { GroupCount: Number(next), GroupSize: 0 };
+    askToSave("groups", patch, () =>
+      setGroupCount(groupSplitValue(tournament)),
+    );
+  };
+
+  const saveLeagueMatches = () => {
+    if (locked) return;
+    const value = Number(leagueMatches);
+    if (value === (tournament.LeagueMatches || 0)) return;
+    if (!Number.isInteger(value) || value < 0 || value > 63) {
+      toast.error("Matches per team must be between 0 and 63");
+      setLeagueMatches(String(tournament.LeagueMatches || 0));
+      return;
+    }
+    askToSave("leagueMatches", { LeagueMatches: value }, () =>
+      setLeagueMatches(String(tournament.LeagueMatches || 0)),
     );
   };
 
@@ -417,8 +439,13 @@ export function EditTournamentSettings({
     if (locked) return;
     const value = Number(advancePerGroup);
     if (value === (tournament.AdvancePerGroup || 2)) return;
-    if (!Number.isInteger(value) || value < 1 || value > 8) {
-      toast.error("Advance per group must be between 1 and 8");
+    const [lo, hi] = isLeaguePhase ? [2, 64] : [1, 8];
+    if (!Number.isInteger(value) || value < lo || value > hi) {
+      toast.error(
+        isLeaguePhase
+          ? `Teams to knockout must be between ${lo} and ${hi}`
+          : `Advance per group must be between ${lo} and ${hi}`,
+      );
       setAdvancePerGroup(String(tournament.AdvancePerGroup || 2));
       return;
     }
@@ -711,27 +738,52 @@ export function EditTournamentSettings({
               }
               value={groupCount}
               disabled={locked}
-              onChange={(e) => changeGroupCount(Number(e.target.value))}
+              onChange={(e) => changeGroupSplit(e.target.value)}
               options={[
                 { label: "Auto (about four teams each)", value: "0" },
                 ...[2, 3, 4, 5, 6, 7, 8].map((n) => ({
-                  label: String(n),
+                  label: `${n} groups`,
                   value: String(n),
                 })),
+                ...[3, 4, 5, 6, 8].map((n) => ({
+                  label: `${n} teams per group`,
+                  value: `size:${n}`,
+                })),
               ]}
+            />
+          ) : null}
+
+          {isLeaguePhase ? (
+            <Input
+              type="number"
+              min={0}
+              max={63}
+              label={
+                busyField === "leagueMatches"
+                  ? "Matches per team (saving…)"
+                  : "Matches per team (0 = everyone plays everyone)"
+              }
+              value={leagueMatches}
+              disabled={locked}
+              onChange={(e) => setLeagueMatches(e.target.value)}
+              onBlur={saveLeagueMatches}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                  saveLeagueMatches();
+                }
+              }}
             />
           ) : null}
 
           {showAdvance ? (
             <Input
               type="number"
-              min={1}
-              max={8}
-              label={
-                busyField === "advance"
-                  ? "Advance per group (saving…)"
-                  : "Advance per group"
-              }
+              min={isLeaguePhase ? 2 : 1}
+              max={isLeaguePhase ? 64 : 8}
+              label={`${isLeaguePhase ? "Teams to knockout" : "Advance per group"}${
+                busyField === "advance" ? " (saving…)" : ""
+              }`}
               value={advancePerGroup}
               disabled={locked}
               onChange={(e) => setAdvancePerGroup(e.target.value)}
@@ -762,7 +814,7 @@ export function EditTournamentSettings({
             />
           ) : null}
 
-          {showQualifiers ? (
+          {showQualifiers && !isLeaguePhase ? (
             <Select
               label={
                 busyField === "bestLosers"
@@ -1299,4 +1351,15 @@ function venueDraftsOf(t: Tournament): VenueDraft[] {
     lat,
     lng,
   }));
+}
+
+/** The group split select's value: a count ("4") or a size ("size:4"). */
+function groupSplitValue(tournament: {
+  GroupCount?: number;
+  GroupSize?: number;
+}): string {
+  if (tournament.GroupSize && tournament.GroupSize > 0) {
+    return `size:${tournament.GroupSize}`;
+  }
+  return String(tournament.GroupCount || 0);
 }
