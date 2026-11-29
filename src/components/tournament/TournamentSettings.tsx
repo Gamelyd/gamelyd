@@ -78,6 +78,7 @@ export function EditTournamentSettings({
     | "returnLeg"
     | "advance"
     | "groups"
+    | "groupSize"
     | "leagueMatches"
     | "points"
     | "qualifiers"
@@ -105,7 +106,10 @@ export function EditTournamentSettings({
   const [advancePerGroup, setAdvancePerGroup] = useState(
     String(tournament.AdvancePerGroup || 2),
   );
-  const [groupCount, setGroupCount] = useState(groupSplitValue(tournament));
+  const [groupCount, setGroupCount] = useState(
+    String(tournament.GroupCount || 0),
+  );
+  const [groupSize, setGroupSize] = useState(String(tournament.GroupSize || 0));
   const [leagueMatches, setLeagueMatches] = useState(
     String(tournament.LeagueMatches || 0),
   );
@@ -181,7 +185,8 @@ export function EditTournamentSettings({
     setNote(tournament.Note);
     setReturnLeg(tournament.ReturnLeg);
     setAdvancePerGroup(String(tournament.AdvancePerGroup || 2));
-    setGroupCount(groupSplitValue(tournament));
+    setGroupCount(String(tournament.GroupCount || 0));
+    setGroupSize(String(tournament.GroupSize || 0));
     setLeagueMatches(String(tournament.LeagueMatches || 0));
     setPointsWin(String(tournament.PointSystem?.Win ?? 3));
     setPointsDraw(String(tournament.PointSystem?.Draw ?? 1));
@@ -278,15 +283,28 @@ export function EditTournamentSettings({
     );
   };
 
-  /** "4" is four groups; "size:4" is four teams per group. */
-  const changeGroupSplit = (next: string) => {
-    if (next === groupSplitValue(tournament) || locked) return;
-    setGroupCount(next);
-    const patch = next.startsWith("size:")
-      ? { GroupSize: Number(next.slice(5)), GroupCount: 0 }
-      : { GroupCount: Number(next), GroupSize: 0 };
-    askToSave("groups", patch, () =>
-      setGroupCount(groupSplitValue(tournament)),
+  // Number of groups and teams per group are alternatives: the draw uses
+  // teams per group when it is set, so choosing one resets the other.
+  const revertGroupSplit = () => {
+    setGroupCount(String(tournament.GroupCount || 0));
+    setGroupSize(String(tournament.GroupSize || 0));
+  };
+
+  const changeGroupCount = (next: number) => {
+    if (next === (tournament.GroupCount || 0) || locked) return;
+    setGroupCount(String(next));
+    setGroupSize("0");
+    askToSave("groups", { GroupCount: next, GroupSize: 0 }, revertGroupSplit);
+  };
+
+  const changeGroupSize = (next: number) => {
+    if (next === (tournament.GroupSize || 0) || locked) return;
+    setGroupSize(String(next));
+    if (next > 0) setGroupCount("0");
+    askToSave(
+      "groupSize",
+      next > 0 ? { GroupSize: next, GroupCount: 0 } : { GroupSize: 0 },
+      revertGroupSplit,
     );
   };
 
@@ -738,16 +756,38 @@ export function EditTournamentSettings({
               }
               value={groupCount}
               disabled={locked}
-              onChange={(e) => changeGroupSplit(e.target.value)}
+              onChange={(e) => changeGroupCount(Number(e.target.value))}
               options={[
-                { label: "Auto (about four teams each)", value: "0" },
+                {
+                  label:
+                    Number(groupSize) > 0
+                      ? "Set by teams per group"
+                      : "Auto (about four teams each)",
+                  value: "0",
+                },
                 ...[2, 3, 4, 5, 6, 7, 8].map((n) => ({
-                  label: `${n} groups`,
+                  label: String(n),
                   value: String(n),
                 })),
-                ...[3, 4, 5, 6, 8].map((n) => ({
-                  label: `${n} teams per group`,
-                  value: `size:${n}`,
+              ]}
+            />
+          ) : null}
+
+          {showGroupCount ? (
+            <Select
+              label={
+                busyField === "groupSize"
+                  ? "Teams per group (saving…)"
+                  : "Teams per group"
+              }
+              value={groupSize}
+              disabled={locked}
+              onChange={(e) => changeGroupSize(Number(e.target.value))}
+              options={[
+                { label: "Off (use number of groups)", value: "0" },
+                ...[3, 4, 5, 6, 7, 8].map((n) => ({
+                  label: `${n} teams`,
+                  value: String(n),
                 })),
               ]}
             />
@@ -1351,15 +1391,4 @@ function venueDraftsOf(t: Tournament): VenueDraft[] {
     lat,
     lng,
   }));
-}
-
-/** The group split select's value: a count ("4") or a size ("size:4"). */
-function groupSplitValue(tournament: {
-  GroupCount?: number;
-  GroupSize?: number;
-}): string {
-  if (tournament.GroupSize && tournament.GroupSize > 0) {
-    return `size:${tournament.GroupSize}`;
-  }
-  return String(tournament.GroupCount || 0);
 }
