@@ -8,8 +8,10 @@ import { Button } from "@/components/ui/Button";
 import { Confirm } from "@/components/ui/Confirm";
 import { useToast } from "@/components/ui/Toast";
 import { AddParticipants, upsertParticipant } from "@/components/tournament/AddParticipants";
+import { useAuth } from "@/context/AuthContext";
 import {
   EditTournamentSettings,
+  HostOrgSettings,
   ManagerSettings,
 } from "@/components/tournament/TournamentSettings";
 import { TournamentStageControls } from "@/components/tournament/TournamentStageControls";
@@ -62,6 +64,9 @@ export function TournamentManageView({
 }) {
   const router = useRouter();
   const toast = useToast();
+  const { user } = useAuth();
+  // Only the creator (or a platform admin) decides who hosts the event.
+  const isOwner = isPlatformAdmin || user?.user_id === tournament.User_id;
   const [participants, setParticipants] =
     useState<RegisterTournament[]>(initialParticipants);
   const [qualifiers, setQualifiers] = useState<GroupQualifier[]>(
@@ -344,8 +349,17 @@ export function TournamentManageView({
                 onSaved={() => router.refresh()}
               />
             </div>
+            {isOwner ? (
+              <HostOrgSettings
+                tournamentId={tournament.TournamentId}
+                orgId={tournament.OrgId}
+                orgName={tournament.OrgName}
+                onSaved={() => router.refresh()}
+              />
+            ) : null}
             <ManagerSettings
               tournamentId={tournament.TournamentId}
+              ownerId={tournament.User_id}
               hasOrg={Boolean(tournament.OrgId)}
               orgName={tournament.OrgName}
             />

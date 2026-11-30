@@ -27,7 +27,6 @@ import {
   getMembership,
   getOrgById,
   hasOrgManageRole,
-  isMember,
 } from "./orgService";
 import {
   hydrateDraws,
@@ -84,6 +83,7 @@ import {
   assertCanAddManager,
   assertCanCreateTournament,
   assertCanResize,
+  limitsForHost,
 } from "./planService";
 import type { Plan } from "@/lib/plans";
 import {
@@ -2111,7 +2111,12 @@ export async function listAssignableManagers(
   return hydrateManagers(candidateIds);
 }
 
-/** Owner/admin: grant an org member co-manager access. */
+/**
+ * Owner/admin: grant a user co-manager access. Any active account can be
+ * added, whether or not the event is hosted under an organization -- a solo
+ * host needs help running an event as much as a club does. The plan caps how
+ * many.
+ */
 export async function addTournamentManager(
   actorUid: string,
   tournamentId: string,
@@ -2127,15 +2132,14 @@ export async function addTournamentManager(
   if (targetUserId === t.User_id) {
     throw new ServiceError("The owner already manages this tournament");
   }
-  if (!t.OrgId) {
-    throw new ServiceError(
-      "Host this tournament under an organization to add managers",
-    );
+  if (t.Managers.includes(targetUserId)) {
+    throw new ServiceError("That person is already a manager");
+  }
+  const target = await getUserById(targetUserId);
+  if (!target || target.isDeleted || target.isSuspended || target.isBanned) {
+    throw new ServiceError("That account can't be added as a manager");
   }
   await assertCanAddManager(found, t.Managers.length);
-  if (!(await isMember(t.OrgId, targetUserId))) {
-    throw new ServiceError("That user is not a member of the organization");
-  }
 
   const now = new Date().toISOString();
   await col.updateOne(
@@ -2148,6 +2152,76 @@ export async function addTournamentManager(
 
   const next = [...new Set([...t.Managers, targetUserId])];
   return hydrateManagers(next);
+}
+
+/**
+ * Owner/admin: move a tournament under one of the owner's organizations, or
+ * back to being hosted by the owner personally (empty orgId).
+ *
+ * Only the person who created the event (or a platform admin) can do this:
+ * an org manager must not be able to pull someone else's event into, or out
+ * of, an organization. The owner has to belong to the organization, the same
+ * rule as choosing it when creating the event.
+ */
+export async function setTournamentOrg(
+  actorUid: string,
+  tournamentId: string,
+  orgId: string,
+): Promise<Tournament> {
+  const col = await tournaments();
+  const found = await findByAnyId(tournamentId);
+  if (!found) throw new ServiceError("Tournament not found");
+  const t = serializeTournament(found);
+  const actor = await getUserById(actorUid);
+  const platformAdmin = actor?.user_type === "ADMIN";
+  if (t.User_id !== actorUid && !platformAdmin) {
+    throw new ServiceError(
+      "Only the person who created this tournament can change who hosts it",
+    );
+  }
+  if ((t.OrgId || "") === orgId) return hydrateTournament(t);
+
+  let org: { org_id: string; name: string; image: string; verified: boolean } | null = null;
+  if (orgId) {
+    if (!(await getMembership(orgId, t.User_id))) {
+      throw new ServiceError(
+        "The tournament owner is not a member of that organization",
+      );
+    }
+    org = await getOrgById(orgId);
+    if (!org) throw new ServiceError("Organization not found");
+    const limits = await limitsForHost(t.User_id, orgId);
+    if (!limits.canHostAsOrg) {
+      throw new ServiceError(
+        `The ${limits.label} plan cannot publish events under an organization's name.`,
+      );
+    }
+  } else if (t.Payment === "SPONSORED" && (await getSponsorRequiresOrg())) {
+    throw new ServiceError(
+      "A sponsored tournament has to stay under an organization",
+    );
+  }
+
+  const now = new Date().toISOString();
+  const set = {
+    OrgId: org?.org_id ?? "",
+    orgid: org?.org_id ?? "",
+    OrgName: org?.name ?? "",
+    orgname: org?.name ?? "",
+    OrgIcon: org?.image ?? "",
+    orgicon: org?.image ?? "",
+    OrgVerified: Boolean(org?.verified),
+    orgverified: Boolean(org?.verified),
+    Updated_at: now,
+    updated_at: now,
+  };
+  const updated = await col.findOneAndUpdate(
+    { _id: found._id },
+    { $set: set } as unknown as Parameters<typeof col.findOneAndUpdate>[1],
+    { returnDocument: "after" },
+  );
+  if (!updated) throw new ServiceError("Tournament not found");
+  return hydrateTournament(serializeTournament(updated));
 }
 
 /** Owner/admin: revoke a co-manager's access. */

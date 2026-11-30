@@ -43,6 +43,7 @@ import {
   registerForTournament,
   removeTournamentAnnouncement,
   removeTournamentManager,
+  setTournamentOrg,
   removeUserFromTournament,
   saveTournament,
   setTournamentGroups,
@@ -523,6 +524,25 @@ export async function removeTournamentManagerAction(
   } catch (error) {
     if (error instanceof ServiceError) return fail(error.message);
     return fail("Something went wrong");
+  }
+}
+
+/** Owner: host the tournament under one of their orgs, or as themselves (""). */
+export async function setTournamentOrgAction(
+  tournamentId: string,
+  orgId: string,
+): Promise<ActionResult<Tournament>> {
+  const claims = await getSessionClaims();
+  if (!claims) return fail("You must be signed in");
+  try {
+    return ok(
+      await setTournamentOrg(claims.uid, tournamentId, orgId.trim()),
+      orgId ? "Tournament moved to the organization" : "Now hosted by you",
+    );
+  } catch (error) {
+    if (error instanceof ServiceError) return fail(error.message);
+    console.error(error);
+    return fail("Something went wrong moving the tournament");
   }
 }
 

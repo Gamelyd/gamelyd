@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import type { Tournament, TournamentManager } from "@/lib/schemas/tournament";
 import { isSeriousSettingPatch } from "@/lib/settingChange";
 import { Button } from "@/components/ui/Button";
@@ -22,7 +22,10 @@ import {
   listAssignableManagersAction,
   listTournamentManagersAction,
   removeTournamentManagerAction,
+  setTournamentOrgAction,
 } from "@/server/actions/tournamentActions";
+import { searchUsersAction } from "@/server/actions/userActions";
+import type { User } from "@/lib/schemas/user";
 import { kindUses, teamSizeFromRoster } from "@/lib/catalog";
 import { rosterSize } from "@/lib/schemas/common";
 import { eventCity, venuesOf } from "@/lib/venue";
@@ -1215,10 +1218,12 @@ function managerName(m: TournamentManager): string {
 
 export function ManagerSettings({
   tournamentId,
+  ownerId,
   hasOrg,
   orgName,
 }: {
   tournamentId: string;
+  ownerId: string;
   hasOrg: boolean;
   orgName: string;
 }) {
@@ -1227,6 +1232,8 @@ export function ManagerSettings({
   const [candidates, setCandidates] = useState<TournamentManager[]>([]);
   const [loading, setLoading] = useState(true);
   const [busyId, setBusyId] = useState("");
+  const [search, setSearch] = useState("");
+  const [results, setResults] = useState<User[]>([]);
 
   useEffect(() => {
     let active = true;
@@ -1243,7 +1250,19 @@ export function ManagerSettings({
     return () => {
       active = false;
     };
-  }, [tournamentId, toast]);
+  }, [tournamentId, toast, hasOrg]);
+
+  const taken = new Set([ownerId, ...managers.map((m) => m.user_id)]);
+
+  const runSearch = async (value: string) => {
+    setSearch(value);
+    if (value.trim().length < 2) {
+      setResults([]);
+      return;
+    }
+    const result = await searchUsersAction(value.trim(), 1);
+    if (result.ok) setResults(result.data.items);
+  };
 
   const add = async (userId: string) => {
     setBusyId(userId);
@@ -1252,6 +1271,8 @@ export function ManagerSettings({
     if (result.ok) {
       setManagers(result.data);
       setCandidates((prev) => prev.filter((c) => c.user_id !== userId));
+      setSearch("");
+      setResults([]);
       toast.success(result.message ?? "Manager added");
     } else {
       toast.error(result.error);
@@ -1267,31 +1288,50 @@ export function ManagerSettings({
     setBusyId("");
     if (result.ok) {
       setManagers(result.data);
-      setCandidates((prev) =>
-        prev.some((c) => c.user_id === member.user_id)
-          ? prev
-          : [...prev, member],
-      );
+      if (hasOrg) {
+        const refreshed = await listAssignableManagersAction(tournamentId);
+        if (refreshed.ok) setCandidates(refreshed.data);
+      }
       toast.success(result.message ?? "Manager removed");
     } else {
       toast.error(result.error);
     }
   };
 
+  const personRow = (
+    key: string,
+    name: string,
+    userName: string,
+    verified: boolean,
+    action: ReactNode,
+  ) => (
+    <li
+      key={key}
+      className="flex items-center justify-between gap-3 rounded-lg border border-surface-2 px-3 py-2"
+    >
+      <span className="min-w-0">
+        <VerifiedName name={name} verified={verified} className="text-sm text-white" />
+        {userName ? (
+          <span className="block truncate text-xs text-body">@{userName}</span>
+        ) : null}
+      </span>
+      {action}
+    </li>
+  );
+
+  const searchMatches = results.filter((u) => !taken.has(u.user_id));
+  const orgPicks = candidates.filter((c) => !taken.has(c.user_id));
+
   return (
     <div className="rounded-xl border border-surface-2 bg-surface p-5">
       <h3 className="mb-1 font-semibold text-white">Tournament managers</h3>
       <p className="mb-4 text-sm text-body">
-        Add people from your organization who can help run this tournament:
-        draw fixtures, record scores and create groups. Only the tournament
-        owner can manage this list.
+        Add people who can help run this tournament: draw fixtures, record
+        scores and create groups. Only the tournament owner can manage this
+        list.
       </p>
 
-      {!hasOrg ? (
-        <p className="rounded-lg border border-surface-2 bg-surface-2/40 p-4 text-sm text-body">
-          Host this tournament under an organization to add managers.
-        </p>
-      ) : loading ? (
+      {loading ? (
         <Loader variant="compact" />
       ) : (
         <div className="flex flex-col gap-6">
@@ -1300,82 +1340,185 @@ export function ManagerSettings({
               Current managers
             </h4>
             {managers.length === 0 ? (
-              <p className="text-sm text-body">
-                No managers yet. Add someone from {orgName || "your organization"}
-                below.
-              </p>
+              <p className="text-sm text-body">No managers yet.</p>
             ) : (
               <ul className="flex flex-col gap-2">
-                {managers.map((m) => (
-                  <li
-                    key={m.user_id}
-                    className="flex items-center justify-between gap-3 rounded-lg border border-surface-2 px-3 py-2"
-                  >
-                    <span className="min-w-0">
-                      <VerifiedName
-                        name={managerName(m)}
-                        verified={m.verified}
-                        className="text-sm text-white"
-                      />
-                      {m.user_name ? (
-                        <span className="block truncate text-xs text-body">
-                          @{m.user_name}
-                        </span>
-                      ) : null}
-                    </span>
+                {managers.map((m) =>
+                  personRow(
+                    m.user_id,
+                    managerName(m),
+                    m.user_name,
+                    m.verified,
                     <Button
                       variant="danger"
                       loading={busyId === m.user_id}
                       onClick={() => remove(m)}
                     >
                       Remove
-                    </Button>
-                  </li>
-                ))}
+                    </Button>,
+                  ),
+                )}
               </ul>
             )}
           </div>
 
           <div>
             <h4 className="mb-2 text-xs font-semibold uppercase tracking-wide text-body">
-              Add from {orgName || "your organization"}
+              Add a manager
             </h4>
-            {candidates.length === 0 ? (
-              <p className="text-sm text-body">
-                No other organization members to add.
-              </p>
-            ) : (
+            <Input
+              label="Search by username or name"
+              value={search}
+              onChange={(e) => void runSearch(e.target.value)}
+              placeholder="Type at least 2 letters"
+            />
+            {search.trim().length >= 2 ? (
+              searchMatches.length === 0 ? (
+                <p className="mt-2 text-sm text-body">Nobody new matches that.</p>
+              ) : (
+                <ul className="mt-3 flex flex-col gap-2">
+                  {searchMatches.map((u) =>
+                    personRow(
+                      u.user_id,
+                      `${u.first_name} ${u.last_name}`.trim() || u.user_name,
+                      u.user_name,
+                      Boolean(u.verified),
+                      <Button
+                        loading={busyId === u.user_id}
+                        onClick={() => add(u.user_id)}
+                      >
+                        Add
+                      </Button>,
+                    ),
+                  )}
+                </ul>
+              )
+            ) : null}
+          </div>
+
+          {hasOrg && orgPicks.length > 0 ? (
+            <div>
+              <h4 className="mb-2 text-xs font-semibold uppercase tracking-wide text-body">
+                From {orgName || "your organization"}
+              </h4>
               <ul className="flex flex-col gap-2">
-                {candidates.map((c) => (
-                  <li
-                    key={c.user_id}
-                    className="flex items-center justify-between gap-3 rounded-lg border border-surface-2 px-3 py-2"
-                  >
-                    <span className="min-w-0">
-                      <VerifiedName
-                        name={managerName(c)}
-                        verified={c.verified}
-                        className="text-sm text-white"
-                      />
-                      {c.user_name ? (
-                        <span className="block truncate text-xs text-body">
-                          @{c.user_name}
-                        </span>
-                      ) : null}
-                    </span>
+                {orgPicks.map((c) =>
+                  personRow(
+                    c.user_id,
+                    managerName(c),
+                    c.user_name,
+                    c.verified,
                     <Button
                       loading={busyId === c.user_id}
                       onClick={() => add(c.user_id)}
                     >
                       Add
-                    </Button>
-                  </li>
-                ))}
+                    </Button>,
+                  ),
+                )}
               </ul>
-            )}
-          </div>
+            </div>
+          ) : null}
         </div>
       )}
+    </div>
+  );
+}
+
+/**
+ * Owner only: who the tournament is published under. Moves an event the owner
+ * started on their own under one of their organizations, or back again.
+ */
+export function HostOrgSettings({
+  tournamentId,
+  orgId,
+  orgName,
+  onSaved,
+}: {
+  tournamentId: string;
+  orgId: string;
+  orgName: string;
+  onSaved: () => void;
+}) {
+  const toast = useToast();
+  const { orgs } = useAuth();
+  const [choice, setChoice] = useState(orgId);
+  const [busy, setBusy] = useState(false);
+  const [confirming, setConfirming] = useState(false);
+
+  const options = [
+    { label: "Myself (no organization)", value: "" },
+    ...orgs.map((o) => ({ label: o.name, value: o.org_id })),
+  ];
+  // The current org stays listed even if the owner has since left it.
+  if (orgId && !orgs.some((o) => o.org_id === orgId)) {
+    options.push({ label: orgName || "Current organization", value: orgId });
+  }
+  const target = options.find((o) => o.value === choice)?.label ?? "";
+
+  const save = async () => {
+    setBusy(true);
+    const result = await setTournamentOrgAction(tournamentId, choice);
+    setBusy(false);
+    setConfirming(false);
+    if (result.ok) {
+      toast.success(result.message ?? "Saved");
+      onSaved();
+    } else {
+      toast.error(result.error);
+      setChoice(orgId);
+    }
+  };
+
+  return (
+    <div className="rounded-xl border border-surface-2 bg-surface p-5">
+      <h3 className="mb-1 font-semibold text-white">Hosted by</h3>
+      <p className="mb-4 text-sm text-body">
+        Publish this tournament under one of your organizations, or host it as
+        yourself. Owners and admins of the organization can then help run it.
+      </p>
+      {orgs.length === 0 && !orgId ? (
+        <p className="rounded-lg border border-surface-2 bg-surface-2/40 p-4 text-sm text-body">
+          You are not in an organization yet. Create one to host this
+          tournament under its name.
+        </p>
+      ) : (
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
+          <div className="flex-1">
+            <Select
+              label="Host"
+              value={choice}
+              disabled={busy}
+              onChange={(e) => setChoice(e.target.value)}
+              options={options}
+            />
+          </div>
+          <Button
+            loading={busy}
+            disabled={choice === orgId}
+            onClick={() => setConfirming(true)}
+          >
+            Move tournament
+          </Button>
+        </div>
+      )}
+      <Confirm
+        open={confirming}
+        title="Change who hosts this tournament?"
+        message={
+          choice
+            ? `It will be published under ${target}, and that organization's owners and admins can help run it.`
+            : "It will be published under your name instead of an organization."
+        }
+        confirmLabel="Yes, move it"
+        confirmVariant="default"
+        loading={busy}
+        onConfirm={() => void save()}
+        onCancel={() => {
+          setConfirming(false);
+          setChoice(orgId);
+        }}
+      />
     </div>
   );
 }
